@@ -14,6 +14,8 @@ reinstalling or removing the others.
 | vibevoice      | 1.5B  | `start_vibevoice.sh`       | Expressive, voice cloning          |
 | dia            | 1.6B  | `start_dia.sh`             | English, needs `ref_text` to clone |
 | breeze         | ~2B   | `start_breeze.sh`          | EN/ZH, clone/design/direction, needs `ref_text` to clone |
+| voxcpm         | ~1B   | `start_voxcpm.sh`          | Multilingual, clone (ref_text optional), inline voice design |
+| qwen3          | 1.7B  | `start_qwen3.sh`           | 10 langs, clone/design/custom modes via `QWEN3_MODE` |
 
 ## Requirements
 
@@ -31,6 +33,8 @@ Run the per-model script directly (preferred):
 ./start_vibevoice.sh
 ./start_dia.sh
 ./start_breeze.sh
+./start_voxcpm.sh
+./start_qwen3.sh
 ```
 
 Or use the dispatcher (preserves the original `MODEL=...` interface):
@@ -41,6 +45,8 @@ MODEL=chatterbox_full ./start.sh
 MODEL=vibevoice       ./start.sh
 MODEL=dia             ./start.sh
 MODEL=breeze          ./start.sh
+MODEL=voxcpm          ./start.sh
+MODEL=qwen3           ./start.sh
 ```
 
 Output prints a public URL like `https://<random>.trycloudflare.com` once the
@@ -69,6 +75,14 @@ relevant launcher.
 | `BREEZE_CFG_SCALE`              | `1.0`                | float (use ~4 with instruction) |
 | `BREEZE_INSTRUCTION`            | `""`                 | voice design/direction prompt   |
 | `BREEZE_SEED`                   | `42`                 | int                             |
+| `VOXCPM_CFG_VALUE`              | `2.0`                | float                           |
+| `VOXCPM_TIMESTEPS`              | `10`                 | int                             |
+| `VOXCPM_SEED`                   | `42`                 | int                             |
+| `QWEN3_SIZE`                    | `1.7B`               | `1.7B`/`0.6B`                   |
+| `QWEN3_MODE`                    | `clone`              | `clone`/`design`/`custom`       |
+| `QWEN3_SPEAKER`                 | `Vivian`             | preset voice (custom mode)      |
+| `QWEN3_LANGUAGE`                | `English`            | 10 languages (custom mode)      |
+| `QWEN3_INSTRUCT`                | `""`                 | style instruction (design/custom) |
 | `PORT`                          | `8000`               | int                             |
 | `HOST`                          | `0.0.0.0`            | str                             |
 | `VENV_ROOT`                     | `./venv`             | path (per-model envs live here) |
@@ -85,6 +99,8 @@ venv/chatterbox_full/
 venv/vibevoice/
 venv/dia/
 venv/breeze/
+venv/voxcpm/
+venv/qwen3/
 ```
 
 Switching models reuses an already-installed env — no reinstall, no removal.
@@ -198,8 +214,10 @@ colab-tts-api/
 ├── start_vibevoice.sh         # vibevoice launcher (VibeVoice-1.5B from GitHub + HF)
 ├── start_dia.sh               # dia launcher (Dia-1.6B from GitHub)
 ├── start_breeze.sh            # breeze launcher (Breeze TTS 2 from GitHub + HF)
+├── start_voxcpm.sh            # voxcpm launcher (VoxCPM2 from PyPI + HF)
+├── start_qwen3.sh             # qwen3 launcher (Qwen3-TTS from PyPI + HF)
 ├── common.sh                  # shared helpers (venv, tunnel, server, banner)
-├── server.py             # FastAPI server with TTSBackend ABC + 5 backends
+├── server.py             # FastAPI server with TTSBackend ABC + 7 backends
 ├── ui.html               # built-in test UI served at GET /
 ├── colab_tts_api.ipynb   # Colab launcher notebook
 ├── clients/

@@ -12,6 +12,8 @@
 #   MODEL=vibevoice ./start.sh
 #   MODEL=dia ./start.sh
 #   MODEL=breeze ./start.sh
+#   MODEL=voxcpm ./start.sh
+#   MODEL=qwen3 ./start.sh
 #
 # Or call the per-model scripts directly (preferred):
 #   ./start_chatterbox.sh
@@ -19,6 +21,8 @@
 #   ./start_vibevoice.sh
 #   ./start_dia.sh
 #   ./start_breeze.sh
+#   ./start_voxcpm.sh
+#   ./start_qwen3.sh
 
 set -euo pipefail
 MODEL="${MODEL:-chatterbox}"
@@ -30,8 +34,10 @@ case "$MODEL" in
   vibevoice)       exec "$HERE/start_vibevoice.sh"       ;;
   dia)             exec "$HERE/start_dia.sh"             ;;
   breeze)          exec "$HERE/start_breeze.sh"          ;;
+  voxcpm)          exec "$HERE/start_voxcpm.sh"          ;;
+  qwen3)           exec "$HERE/start_qwen3.sh"           ;;
   *)
-    echo "ERROR: Unknown MODEL='$MODEL'. Must be: chatterbox | chatterbox_full | vibevoice | dia | breeze"
+    echo "ERROR: Unknown MODEL='$MODEL'. Must be: chatterbox | chatterbox_full | vibevoice | dia | breeze | voxcpm | qwen3"
     echo "Tip: run a per-model script directly, e.g. ./start_chatterbox.sh"
     exit 1
     ;;
