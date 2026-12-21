@@ -4,7 +4,7 @@ Runs inside an isolated uv venv (created by start.sh).
 Launched as: python -m uvicorn server:app --host 0.0.0.0 --port 8000
 
 Config via env vars:
-  TTS_MODEL           : chatterbox | chatterbox_full | vibevoice | dia | breeze  (default: chatterbox)
+  TTS_MODEL           : chatterbox | chatterbox_full | vibevoice | dia | breeze | voxcpm | qwen3  (default: chatterbox)
   CHATTERBOX_VARIANT  : turbo | en | mtl                                (default: turbo)
   CHATTERBOX_LANGUAGE_ID : e.g. en | hi | fr | zh                       (mtl only, default: en)
   CHATTERBOX_T3_MODEL : v3 | v2                                         (mtl only, default: v3)
@@ -22,6 +22,14 @@ Config via env vars:
   BREEZE_CFG_SCALE    : float                                (default: 1.0; ~4 with instruction)
   BREEZE_INSTRUCTION  : str                                  (default: "")
   BREEZE_SEED         : int                                  (default: 42)
+  VOXCPM_CFG_VALUE    : float                                (default: 2.0)
+  VOXCPM_TIMESTEPS    : int                                  (default: 10)
+  VOXCPM_SEED         : int                                  (default: 42)
+  QWEN3_SIZE          : 1.7B | 0.6B                          (default: 1.7B)
+  QWEN3_MODE          : clone | design | custom              (default: clone)
+  QWEN3_SPEAKER       : preset voice name                    (custom, default: Vivian)
+  QWEN3_LANGUAGE      : e.g. English | Chinese               (custom, default: English)
+  QWEN3_INSTRUCT      : style/emotion instruction            (design/custom, default: "")
 
 Add new backends by subclassing TTSBackend and registering in BACKENDS.
 """
@@ -314,6 +322,129 @@ class BreezeBackend(TTSBackend):
 
 
 # ──────────────────────────────────────────────
+# VoxCPM2
+# ──────────────────────────────────────────────
+class VoxCPMBackend(TTSBackend):
+    """VoxCPM2 — tokenizer-free multilingual TTS, cloning + voice design.
+
+    ref audio alone            → simple clone (reference_wav_path)
+    ref audio + ref_text       → ultimate clone (prompt + reference)
+    no ref, "(desc)text"       → voice design, passed through verbatim
+    """
+
+    name = "voxcpm"
+    needs_ref_text = False
+
+    def load(self) -> None:
+        from voxcpm import VoxCPM
+
+        self.model = VoxCPM.from_pretrained(
+            os.environ.get("VOXCPM_MODEL", "openbmb/VoxCPM2"),
+            load_denoiser=False,
+        )
+        self.sr = self.model.tts_model.sample_rate
+        print(f"VoxCPM2 loaded (sr={self.sr})")
+
+    def synthesize(self, text, ref_audio_path=None, ref_text=None):
+        kwargs = {
+            "cfg_value": float(os.environ.get("VOXCPM_CFG_VALUE", "2.0")),
+            "inference_timesteps": int(os.environ.get("VOXCPM_TIMESTEPS", "10")),
+            "seed": int(os.environ.get("VOXCPM_SEED", "42")),
+        }
+        if ref_audio_path:
+            kwargs["reference_wav_path"] = ref_audio_path
+            if ref_text and ref_text.strip():
+                kwargs["prompt_wav_path"] = ref_audio_path
+                kwargs["prompt_text"] = ref_text.strip()
+        wav = self.model.generate(text=text, **kwargs)
+        return _wav_bytes(np.asarray(wav), self.sr), self.sr
+
+
+# ──────────────────────────────────────────────
+# Qwen3-TTS
+# ──────────────────────────────────────────────
+class Qwen3Backend(TTSBackend):
+    """Qwen3-TTS — 10 languages, clone / voice design / custom voices.
+
+    QWEN3_MODE selects which checkpoint is loaded:
+      clone  : Base model, needs ref audio (+ref_text for best quality)
+      design : VoiceDesign model, ref_text field doubles as the instruct override
+      custom : CustomVoice model, 9 preset speakers, no cloning
+    """
+
+    name = "qwen3"
+    needs_ref_text = True
+
+    def load(self) -> None:
+        self.size = os.environ.get("QWEN3_SIZE", "1.7B")
+        self.mode = os.environ.get("QWEN3_MODE", "clone")
+        suffix = {"clone": "Base", "design": "VoiceDesign", "custom": "CustomVoice"}.get(
+            self.mode
+        )
+        if suffix is None:
+            raise ValueError(f"Unknown QWEN3_MODE: {self.mode} (clone|design|custom)")
+        try:
+            import flash_attn  # noqa: F401
+
+            attn = "flash_attention_2"
+        except ImportError:
+            attn = "sdpa"
+        from qwen_tts import Qwen3TTSModel
+
+        model_id = os.environ.get(
+            "QWEN3_MODEL", f"Qwen/Qwen3-TTS-12Hz-{self.size}-{suffix}"
+        )
+        self.model = Qwen3TTSModel.from_pretrained(
+            model_id, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation=attn
+        )
+        self.sr = 24000  # corrected to the model-reported sr on first generate
+        print(f"Qwen3-TTS loaded ({model_id}, attn={attn})")
+
+    def _finish(self, wavs, sr):
+        self.sr = sr
+        return _wav_bytes(np.asarray(wavs[0]), sr), sr
+
+    def synthesize(self, text, ref_audio_path=None, ref_text=None):
+        if self.mode == "clone":
+            if not ref_audio_path:
+                raise ValueError(
+                    "Qwen3 clone mode requires ref_audio. "
+                    "Use QWEN3_MODE=custom for preset voices or design for voice design."
+                )
+            kwargs = {"text": text, "ref_audio": ref_audio_path}
+            if ref_text and ref_text.strip():
+                kwargs["ref_text"] = ref_text.strip()
+            else:
+                kwargs["x_vector_only_mode"] = True
+            return self._finish(*self.model.generate_voice_clone(**kwargs))
+        if self.mode == "design":
+            instruct = (ref_text or "").strip() or os.environ.get("QWEN3_INSTRUCT", "")
+            if not instruct:
+                raise ValueError(
+                    "Qwen3 design mode needs an instruction: pass it in the ref_text "
+                    "field or set QWEN3_INSTRUCT."
+                )
+            return self._finish(
+                *self.model.generate_voice_design(text=text, instruct=instruct)
+            )
+        kwargs = {
+            "text": text,
+            "language": os.environ.get("QWEN3_LANGUAGE", "English"),
+            "speaker": os.environ.get("QWEN3_SPEAKER", "Vivian"),
+        }
+        instruct = os.environ.get("QWEN3_INSTRUCT", "").strip()
+        if instruct:
+            kwargs["instruct"] = instruct
+        return self._finish(*self.model.generate_custom_voice(**kwargs))
+
+    def info(self) -> dict:
+        info = super().info()
+        info["qwen3_mode"] = getattr(self, "mode", None)
+        info["qwen3_size"] = getattr(self, "size", None)
+        return info
+
+
+# ──────────────────────────────────────────────
 # Registry — add new backends here
 # ──────────────────────────────────────────────
 BACKENDS = {
@@ -322,6 +453,8 @@ BACKENDS = {
     "vibevoice": VibeVoiceBackend,
     "dia": DiaBackend,
     "breeze": BreezeBackend,
+    "voxcpm": VoxCPMBackend,
+    "qwen3": Qwen3Backend,
 }
 
 
